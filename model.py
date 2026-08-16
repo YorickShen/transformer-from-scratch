@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 import math
 
-#构建Embedding层
+# 构建Embedding层
 class InputEmbedding(nn.Module):
 
     def __init__(self,d_model:int,vocab_size:int):
@@ -15,7 +15,7 @@ class InputEmbedding(nn.Module):
         return self.embedding(x) * math.sqrt(self.d_model)
 
 
-#位置编码
+# 位置编码
 class PositionEncoding(nn.Module):
 
     def __init__(self, d_model:int, seq_len:int,dropout:float) -> None:
@@ -45,7 +45,7 @@ class PositionEncoding(nn.Module):
         return self.dropout(x)
 
 
-#layer normalization
+# layer normalization
 class LayerNomalization(nn.module):
 
     def __int__(self,eps:float = 10**-6) -> None:
@@ -58,3 +58,16 @@ class LayerNomalization(nn.module):
         mean = x.mean(dim = -1,keepdim=True)
         std = x.std(dim=-1,keepdim=True)
         return self.alpha * (x-mean)/(std + self.eps) + self.bias
+
+# 前馈层
+class FeedForwardBlock(nn.Module)
+
+    def __init__(self, d_model:int,d_ff:int,dropout:float)->None:
+        super().__init__()
+        self.linear_1 = nn.Linear(d_model,d_ff)
+        self.dropout =nn.Dropout(dropout)
+        self.linear_2 = nn.Linear(d_ff,d_model)
+
+    def forward(self,x):
+        # (Batch,seq_len,d_model) --> (Batch,Seq_len,d_ff) --> (Batch,Seq_len,d_model)
+        return self.linear_2(self.dropout(torch.relu(self.linear_1(x))))
