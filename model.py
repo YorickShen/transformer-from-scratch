@@ -46,7 +46,7 @@ class PositionEncoding(nn.Module):
 
 
 # layer normalization
-class LayerNomalization(nn.module):
+class LayerNomalization(nn.Module):
 
     def __int__(self,eps:float = 10**-6) -> None:
         super().__init__()
@@ -60,7 +60,7 @@ class LayerNomalization(nn.module):
         return self.alpha * (x-mean)/(std + self.eps) + self.bias
 
 # 前馈层
-class FeedForwardBlock(nn.Module)
+class FeedForwardBlock(nn.Module):
 
     def __init__(self, d_model:int,d_ff:int,dropout:float)->None:
         super().__init__()
