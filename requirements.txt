@@ -1,0 +1,32 @@
+## Use python 3.9
+
+# --- PyTorch 2.0.x stack ---
+torch==2.0.1
+torchvision==0.15.2
+torchaudio==2.0.2
+torchtext==0.15.2
+
+# --- HuggingFace data / tokenization stack (mutually compatible, Dec 2023 era) ---
+datasets==2.15.0
+huggingface_hub==0.19.3
+tokenizers==0.13.3
+
+# --- HTTP / SSL for datasets' streaming downloader ---
+# aiohttp >=3.10 creates the SSL context at import time and breaks on some
+# Windows cert stores; 3.9.x defers it. Pin under 3.10.
+aiohttp==3.9.5
+aiosignal==1.3.1
+frozenlist==1.4.1
+multidict==6.0.4
+yarl==1.9.3
+async-timeout==4.0.3
+# Use certifi's bundled CA bundle instead of the Windows cert store.
+certifi==2024.2.2
+
+# --- Metrics / logging ---
+numpy<2
+torchmetrics==1.0.3
+tensorboard==2.13.0
+altair==5.1.1
+wandb==0.15.9
+tqdm==4.66.1
