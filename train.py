@@ -70,7 +70,7 @@ def run_validation(model, validation_ds, tokenizer_src, tokenizer_tgt, max_len, 
 
             source_text = batch['src_text'][0]
             target_text = batch['tgt_text'][0]
-            model_out_text = tokenizer_tgt.decode(model_out.batch().cpu().numpy())
+            model_out_text = tokenizer_tgt.decode(model_out.detach().cpu().numpy())
 
             #source_texts.append(source_text)
             #expected.append(target_text)
@@ -89,7 +89,7 @@ def run_validation(model, validation_ds, tokenizer_src, tokenizer_tgt, max_len, 
 
 def get_all_sentence(ds,lang):
     for item in ds:
-        yield item['translation'](lang)
+        yield item['translation'][lang]
 
 
 def get_or_build_tokenizer(config, ds, lang):
@@ -115,7 +115,7 @@ def get_ds(config):
     # keep 90% for training and 10% for validation
     train_ds_size = int(0.9 * len(ds_raw))
     val_ds_size = len(ds_raw) - train_ds_size
-    train_ds_raw, val_ds_raw = random_split(train_ds_size,val_ds_size)
+    train_ds_raw, val_ds_raw = random_split(ds_raw,[train_ds_size, val_ds_size])
 
     train_ds = BillingualDataset(train_ds_raw, tokenizer_src, tokenizer_tgt, config['lang_src'], config['lang_tgt'],config['seq_len'])
     val_ds = BillingualDataset(val_ds_raw, tokenizer_src, tokenizer_tgt, config['lang_src'], config['lang_tgt'],config['seq_len'])
@@ -158,7 +158,7 @@ def train_model(config):
 
     initial_epoch = 0
     global_step = 0
-    if config['period']:
+    if config['preload']:
         model_filename = get_weight_file_path(config, config['preload'])
         print(f"Preloading model {model_filename}")
         state = torch.load(model_filename)
@@ -181,7 +181,7 @@ def train_model(config):
             # run the tensors through the transformer
             encoder_output = model.encode(encoder_input,encoder_mask)
             decoder_output = model.decode(encoder_output,encoder_mask,decoder_input,decoder_mask)
-            proj_output = model.project(decoder_mask)
+            proj_output = model.project(decoder_output)
 
             label = batch['label'].to(device)
 

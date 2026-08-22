@@ -9,7 +9,7 @@ class InputEmbedding(nn.Module):
         super().__init__()
         self.d_model = d_model
         self.vocab_size = vocab_size
-        self.embedding = nn.embedding(vocab_size,d_model)
+        self.embedding = nn.Embedding(vocab_size,d_model)
 
     def forward(self,x):
         return self.embedding(x) * math.sqrt(self.d_model)
@@ -48,7 +48,7 @@ class PositionEncoding(nn.Module):
 # layer normalization
 class LayerNomalization(nn.Module):
 
-    def __int__(self,eps:float = 10**-6) -> None:
+    def __init__(self,eps:float = 10**-6) -> None:
         super().__init__()
         self.eps = eps
         self.alpha = nn.Parameter(torch.ones(1))#用于相乘
@@ -109,7 +109,7 @@ class MultiHeadAttention(nn.Module):
         value = self.w_v(v)
 
     # (Batch, Seq_len, d_model) --> (Batch, Seq_len, h, d_k) --> (Batch, h, Seq_len, d_k)
-        query = query.view(query.shape(0),query.shape(1),self.h,self.d_k).tranpose(1,2)
+        query = query.view(query.shape[0],query.shape[1],self.h,self.d_k).transpose(1,2)
         key = key.view(key.shape(0),key.shape(1),self.h,self.d_k).transpose(1,2)
         value = value.view(value.shape(0),value.shape(1),self.h,self.d_k).transpose(1,2)
 
@@ -123,7 +123,7 @@ class MultiHeadAttention(nn.Module):
 class ResidualConnection(nn.Module):
 
     def __init__(self,dropout:float) -> None:
-        super.__init__()
+        super().__init__()
         self.dropout = nn.Dropout(dropout)
         self.norm = LayerNomalization()
 
@@ -165,7 +165,7 @@ class DecoderBlock(nn.Module):
         self.self_attention_block = self_attention_block
         self.cross_attention_block = cross_attention_block
         self.feed_forward_block = feed_forward_block
-        self.residual_connections = nn.Module([ResidualConnection(dropout) for _ in range(3)])
+        self.residual_connections = nn.ModuleList([ResidualConnection(dropout) for _ in range(3)])
 
     def forward(self, x, encoder_output, src_mask, tgt_mask):
         x = self.residual_connections[0](x,lambda x:self.self_attention_block(x,x,x,tgt_mask))
@@ -218,10 +218,10 @@ class Transformer(nn.Module):
     def decode(self,encoder_output,src_mask,tgt,tgt_mask):
         tgt = self.tgt_embed(tgt)
         tgt = self.tgt_pos(tgt)
-        return self.encoder(tgt, encoder_output, src_mask, tgt_mask)
+        return self.decoder(tgt, encoder_output, src_mask, tgt_mask)
 
     def project(self,s):
-        return self.projection_layer(x)
+        return self.projection_layer(s)
 
 
 
@@ -252,8 +252,8 @@ def bulid_transformer(src_vocab_size:int, tgt_vocab_size:int, src_seq_len:int, t
         decoder_blocks.append(decoder_block)
 
     # create the encoder and the decoder
-    encoder = Encoder(nn.Module(encoder_blocks))
-    decoder = Decoder(nn.Module(decoder_blocks))
+    encoder = Encoder(nn.ModuleList(encoder_blocks))
+    decoder = Decoder(nn.ModuleList(decoder_blocks))
 
     # create the projection layer
     projection_layer = ProjectionLayer(d_model, tgt_vocab_size)
