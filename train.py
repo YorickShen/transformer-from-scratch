@@ -7,7 +7,7 @@ from model import bulid_transformer
 
 from config import get_weight_file_path,get_config
 
-from datasets import load_dataset
+from datasets import load_from_disk
 from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from tokenizers.trainers import WordLevelTrainer
@@ -104,9 +104,12 @@ def get_or_build_tokenizer(config, ds, lang):
     else:
         tokenizer = Tokenizer.from_file(str(tokenizer_path))
 
+    return tokenizer
+
 
 def get_ds(config):
-    ds_raw = load_dataset('opus_books',f'{config["lang_src"]}{config["lang_tgt"]}',split='train')
+    # 数据集已用 rescue_cache.py 从本地缓存导出到 data/opus_books_en_it，直接离线加载
+    ds_raw = load_from_disk(Path(config['dataset_path']))
 
     # build tokenizers
     tokenizer_src = get_or_build_tokenizer(config, ds_raw, config['lang_src'])
@@ -206,6 +209,7 @@ def train_model(config):
 
         # save the model at the end of every epoch
         model_filename = get_weight_file_path(config,f'{epoch:02d}')
+        Path(model_filename).parent.mkdir(parents=True, exist_ok=True)
         torch.save({
             'epoch':epoch,
             'model_state_dict':model.state_dict(),

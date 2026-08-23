@@ -376,3 +376,67 @@ python train.py
 
 > 第 2 步只在你遇到 `ASN1: NOT_ENOUGH_DATA` 时才需要。第 1 步是国内网络必设的。
 
+---
+
+## 九、跑通训练与彻底离线化记录（2026-08-23）
+
+> 与第八节不同：这一节的环境**已经装好**，记录的是「修运行期代码 bug → 切换 GPU → 绕开网络故障 → 彻底离线」的全过程。最终 `train.py` 在 GPU 上成功启动，且加载数据不再依赖任何网络。
+
+### 9.1 运行期暴露的代码 bug（按 Traceback 顺序逐个击破）
+
+报错是一层套一层的——修掉一个才会暴露下一个，所以要**严格按 Traceback 指出的位置修**，不要跳。
+
+| 顺序 | 文件:行 | 现象 | 根因 | 修复 |
+|---|---|---|---|---|
+| 1 | train.py:109 | `BuilderConfig 'enit' not found` | opus_books 的子集名要求连字符 `en-it`，代码拼成了 `enit` | `f'{lang_src}-{lang_tgt}'` |
+| 2 | train.py:95 | `'NoneType' object has no attribute 'token_to_id'` | `get_or_build_tokenizer` 创建了 `tokenizer` 却**忘了 `return`**，默认返回 None | 函数末尾补 `return tokenizer` |
+| 3 | train.py:178 | `KeyError: 'encoder_input'` | dataset.py 返回的键用**空格** `"encoder input"`，train.py 取值用**下划线** `encoder_input` | 统一为下划线 |
+| 4 | model.py:113 | `'torch.Size' object is not callable` | `key.shape(0)` 把属性 `shape` 当方法调用 | 改为 `key.shape[0]`（112 行本就是对的写法） |
+
+**经验**：第 2、4 条都是「属性/返回值」类的低级笔误，肉眼难发现，但 Traceback 会精确定位。修完后用 `grep` 全文件搜一遍同类写法（如 `\.shape\(`），一次性清干净，避免跑到一半再炸。
+
+### 9.2 切换到 GPU（代码零改动）
+
+- 原环境是 `torch 2.0.1+cpu`（`pip install torch` 在 Windows 上默认装 CPU 版）。
+- `train.py` 里 `device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')` 早已写好自动检测，**代码无需任何改动**，只需把 PyTorch 换成 CUDA 版。
+- 关键坑：torch 2.0.1 **没有 cu121 轮子**（cu121 从 2.1.0 才有），所以要么装 `cu118`（保持 2.0.1），要么升到 `2.1.0 + cu121`。本次按 requirements.txt 锁版本的思路选了 **cu118 + 2.0.1**，改动最小。
+  ```powershell
+  pip uninstall torch torchvision torchaudio -y
+  pip install torch==2.0.1 torchvision==0.15.2 torchaudio==2.0.2 --index-url https://download.pytorch.org/whl/cu118
+  ```
+- 官方源慢时用阿里云镜像：`-f https://mirrors.aliyun.com/pytorch-wheels/cu118/`。
+- 验证：`python -c "import torch; print(torch.cuda.is_available())"` 输出 `True` 即成功，重跑后打印 `Using device cuda`。
+
+### 9.3 网络故障的终极解法：彻底离线（本次最重要的经验）
+
+**症状**：即使设了 `HTTPS_PROXY`、`HF_ENDPOINT=hf-mirror.com`、`HF_HUB_OFFLINE=1`，`load_dataset` 内部仍报 `SSLZeroReturnError: TLS/SSL connection has been closed (EOF)`。手动用 `requests.get(...)` 测试却都能返回 200。
+
+**根因分析**（三条叠加）：
+1. `load_dataset` 每次启动都要联网查一次数据集元信息（revision、文件列表），不查不放心用缓存。
+2. 老版 `huggingface_hub`（0.19.3）的内部 session 与本地代理的 TLS 处理不兼容——这就是「手动 requests 通、库内部不通」的矛盾来源。
+3. `HF_HUB_OFFLINE` / `HF_ENDPOINT` 在 `datasets` 2.15.0 的 `HfFileSystem` 这条路径上不完全生效，请求仍打向 `huggingface.co`。
+
+**解决思路**：不再跟网络较劲。第一次运行时（代理恰好是通的）数据已经缓存到 `~/.cache/huggingface/datasets/opus_books/...`，于是用脚本直接把缓存的 arrow 文件读出来、转存到项目内，之后用 `load_from_disk` 加载——**从此完全不碰网络**。
+
+具体做法：
+1. 用 `Dataset.from_file()` 读取缓存里的 `opus_books-train.arrow`（注意：这个缓存目录只有 `dataset_info.json` + `.arrow`，没有 `state.json`，所以 `load_from_disk` 用不了，必须用 `from_file`）。
+2. `save_to_disk` 到 `data/opus_books_en_it`。
+3. `get_ds` 改为 `load_from_disk(Path(config['dataset_path']))`，`config.py` 增加 `"dataset_path": "data/opus_books_en_it"`。
+
+**经验**：网络不稳时，与其反复调代理/镜像/环境变量，不如**一次性把数据导出成本地文件**（`save_to_disk`/`load_from_disk`），彻底解耦网络。这比任何代理配置都稳，也让训练可以在断网环境运行。
+
+### 9.4 `seq_len` 不能随意调小
+
+为了提速曾把 `seq_len` 从 350 降到 128，但 `dataset.py` 里句子加 `[SOS]`/`[EOS]` 后要 pad 到 `seq_len`，**句子 token 数一旦超过 `seq_len-2` 就抛 `Sentence is too long`**。本数据集最长句 309 token，`seq_len=128` 必崩，故改回 350。
+
+**经验**：
+- `seq_len` 的下限是「最长句 token 数 + 2」，调小前先确认数据分布（代码里本来就打印了 `Max length of source/target sentence`）。
+- 调小 `seq_len` 是 **CPU 时代的提速手段**；换 GPU 后算力充足，不必牺牲它，用能容纳最长句的值即可。
+
+### 9.5 本节沉淀的通用方法论
+
+1. **修运行期错误跟着 Traceback 走**，一次修一层，修完用全文搜索清同类隐患。
+2. **数据加载能离线就离线**：`save_to_disk`/`load_from_disk` 是对抗网络不稳定的终极手段。
+3. **切 GPU 往往零代码改动**，核心是装对 CUDA 版 PyTorch（注意 torch 版本与 cu 轮子的对应关系）。
+4. **调超参（如 `seq_len`）要看数据约束**，别只盯着速度。
+

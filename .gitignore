@@ -216,3 +216,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# 训练/构建产物
+weights/
+runs/
+data/
+tokenizer_*.json
+.vscode/
