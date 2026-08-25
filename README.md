@@ -126,23 +126,85 @@ tensorboard --logdir runs  # 浏览器打开 http://localhost:6006 查看 train_
 
 ---
 
+## 双语支持：英→意（原版）与英→中（新增）
+
+同一份代码**完整保留原英→意功能**，并新增英→中。`dataset.py` 与 `model.py` 完全未改动、训练/评估循环未改动；语言相关逻辑集中在 `config.py`（语言对开关）与 `train.py` 的分词器分支。
+
+### 切换语言对
+
+`config.py` 的「语言对开关」区域中，**两组配置只保留一组取消注释**：
+
+```python
+# ---- 【原版】英→意：opus_books + WordLevel 词表 ----
+"lang_tgt": "it",
+"dataset_path": "data/opus_books_en_it",
+"model_filename": "tmodel_",
+"experiment_name": "runs/tmodel",
+# ---- 【新增】英→中：opus-100 + Byte-level BPE 词表 ----
+"lang_tgt": "zh",
+"dataset_path": "data/opus100_en_zh",
+"model_filename": "tmodel_zh_",
+"experiment_name": "runs/tmodel_zh",
+```
+
+两个方向的产物**独立命名、互不覆盖**：
+
+| 产物 | 英→意（原版） | 英→中（新增） |
+|---|---|---|
+| checkpoint | `weights/tmodel_*.pt` | `weights/tmodel_zh_*.pt` |
+| TensorBoard | `runs/tmodel` | `runs/tmodel_zh` |
+| 词表 | `tokenizer_{en,it}.json`（WordLevel） | `tokenizer_{en,zh}_bpe.json`（BPE，`_bpe` 后缀） |
+
+切回英→意后，已有词表与权重**原样复用**（`"preload"` 续训等行为与从前完全一致）。
+
+### 关键设计点
+
+1. **分词器分支**（`get_or_build_tokenizer`）：目标语言属于 `bpe_langs`（`zh`，无天然空格分隔）时，整个语言对（源+目标）用 Byte-level BPE（`ByteLevel` 预分词/解码，中文编解码无损，词表以 `_bpe` 后缀独立存放）；否则走**原封不动的** WordLevel+Whitespace 原逻辑。
+2. **特殊符对齐**：两类分词器的 `[UNK]/[PAD]/[SOS]/[EOS]` 都固定为 `0/1/2/3`，`dataset.py` 的 `<sos>/<eos>/<pad>` 与 loss 的 `ignore_index` 对两条路径均成立（已实测对齐）。
+3. **词表维度自适应**：`bulid_transformer` 的 `src/tgt_vocab_size` 取自 `tokenizer.get_vocab_size()`，Embedding 与 Projection 层自动匹配，无需手改任何维度。
+4. **数据 schema 不变**：`Helsinki-NLP/opus-100` en-zh 与 `opus_books` 同为 `{'translation': {src, tgt}}` 结构，`get_ds`/`BillingualDataset` 读取逻辑零改动。
+
+### 运行命令
+
+```powershell
+# 英→意（与从前完全一致，数据/词表均已就位）
+python train.py
+
+# 英→中：首次先导出语料（联网一次，落盘后训练全程离线）
+#   国内无法直连 Hugging Face 时可先设镜像端点：set HF_ENDPOINT=https://hf-mirror.com
+python export_dataset_en_zh.py
+python train.py
+```
+
+如需单卡快速迭代，先把 `config.py` 的 `"max_samples"` 设为整数（如 `100000`）再导出；改动后需删除 `data/` 重新导出。
+
+### 需要留意的配置参数
+
+- **`vocab_size`（新增，默认 32768）**：BPE 词表上限，仅英→中方向使用；实际大小受语料规模与 `min_frequency=2` 限制，模型维度自动跟随，无需手改。
+- **`seq_len`（350）**：中文经 BPE 后每字约 1~3 token，若训练报 `Sentence is too long`，按 `get_ds` 打印的 max length 上调（与踩坑 §4 同一约束）。
+- **续训**：英→意方向 `"preload"` 用法不变；英→中从零开始训练，`"preload"` 保持 `None`（英→意的 `tmodel_*.pt` 是另一套词表维度，不能用于中文）。
+
+---
+
 ## 项目目录结构 (Project Structure)
 
 ```
 transformer-from-scratch/
-├── config.py            # 超参与路径配置（batch/epochs/lr/seq_len/d_model/语言对/续训）
-├── dataset.py           # BillingualDataset：三路张量构造 + padding/causal 掩码；causal_mask()
-├── model.py             # 手写 Transformer 全部组件 + bulid_transformer 工厂函数
-├── train.py             # 训练循环、greedy_decode 推理、run_validation、checkpoint、TensorBoard
+├── config.py            # 超参与路径配置（含双语开关：语言对/数据源/词表/权重命名/续训）
+├── dataset.py           # BillingualDataset：三路张量构造 + padding/causal 掩码；causal_mask()（语言无关）
+├── model.py             # 手写 Transformer 全部组件 + bulid_transformer 工厂函数（词表维度动态传入）
+├── train.py             # 训练循环、分词器构建（双语分支：WordLevel 原逻辑 / Byte-level BPE）、greedy_decode、checkpoint
+├── export_dataset_en_zh.py  # [新增] 一次性从 HF 导出英→中语料（save_to_disk，离线化，见踩坑 §3）
 ├── requirements.txt     # 锁版本依赖（含传递依赖，见踩坑 §2）
 ├── CODE_REVIEW.md       # 代码审查与排障全记录（bug 链 / 依赖 / 网络 / GPU）
 ├── README.md            # 本文档
 ├── assets/
 │   └── train_loss_tensorboard.png   # 训练收敛曲线截图
-├── data/opus_books_en_it/           # [生成·已忽略] 离线数据集（load_from_disk 读取）
+├── data/opus_books_en_it/           # [生成·已忽略] 英→意离线数据集（load_from_disk 读取）
+├── data/opus100_en_zh/              # [生成·已忽略] 英→中离线数据集（load_from_disk 读取）
 ├── weights/                         # [生成·已忽略] 每 epoch 的 checkpoint (*.pt)
 ├── runs/                            # [生成·已忽略] TensorBoard 日志
-└── tokenizer_{en,it}.json           # [生成·已忽略] 源/目标 WordLevel 词表
+└── tokenizer_{en,it}.json / tokenizer_{en,zh}_bpe.json  # [生成·已忽略] 源/目标词表（旧 WordLevel / 新 BPE）
 ```
 
 > `data/`、`weights/`、`runs/`、`tokenizer_*.json` 均为训练产物，已在 `.gitignore` 中排除，不入库。

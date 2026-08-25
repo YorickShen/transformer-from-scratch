@@ -9,9 +9,10 @@ from config import get_weight_file_path,get_config
 
 from datasets import load_from_disk
 from tokenizers import Tokenizer
-from tokenizers.models import WordLevel
-from tokenizers.trainers import WordLevelTrainer
-from tokenizers.pre_tokenizers import Whitespace
+from tokenizers.models import WordLevel, BPE
+from tokenizers.trainers import WordLevelTrainer, BpeTrainer
+from tokenizers.pre_tokenizers import Whitespace, ByteLevel
+from tokenizers.decoders import ByteLevel as ByteLevelDecoder
 
 from torch.utils.tensorboard import SummaryWriter
 
@@ -93,12 +94,26 @@ def get_all_sentence(ds,lang):
 
 
 def get_or_build_tokenizer(config, ds, lang):
-    # config['tokenizer_file'] = '../tokenizers/tokenizer_{0}.json'
+    # 目标语言属于 bpe_langs（如 zh，无天然空格分隔）时，整个语言对改用 Byte-level BPE；
+    # 其余语言对（如英→意）走原有 WordLevel 逻辑，一行未动。
+    use_bpe = config['lang_tgt'] in config['bpe_langs']
     tokenizer_path = Path(config['tokenizer_file'].format(lang))
+    if use_bpe:
+        # BPE 词表独立命名（_bpe 后缀），不覆盖英→意的 WordLevel tokenizer_{en,it}.json
+        tokenizer_path = tokenizer_path.with_name(f"{tokenizer_path.stem}_bpe{tokenizer_path.suffix}")
     if not Path.exists(tokenizer_path):
-        tokenizer = Tokenizer(WordLevel(unk_token='[UNK]'))
-        tokenizer.pre_tokenizer = Whitespace()
-        trainer = WordLevelTrainer(special_tokens=["[UNK]","[PAD]","[SOS]","[EOS]"],min_frequency=2)
+        if use_bpe:
+            # Byte-level BPE：以 UTF-8 字节为基元，中英通用、编解码无损。
+            # special_tokens 顺序固定为 [UNK]/[PAD]/[SOS]/[EOS]=0/1/2/3，
+            # 保证源/目标分词器特殊符 ID 一致（dataset.py 与 loss 的 ignore_index 依赖这一点）。
+            tokenizer = Tokenizer(BPE(unk_token='[UNK]'))
+            tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False)
+            tokenizer.decoder = ByteLevelDecoder()
+            trainer = BpeTrainer(special_tokens=["[UNK]","[PAD]","[SOS]","[EOS]"],min_frequency=2,vocab_size=config['vocab_size'])
+        else:
+            tokenizer = Tokenizer(WordLevel(unk_token='[UNK]'))
+            tokenizer.pre_tokenizer = Whitespace()
+            trainer = WordLevelTrainer(special_tokens=["[UNK]","[PAD]","[SOS]","[EOS]"],min_frequency=2)
         tokenizer.train_from_iterator(get_all_sentence(ds,lang),trainer=trainer)
         tokenizer.save(str(tokenizer_path))
     else:
@@ -108,7 +123,9 @@ def get_or_build_tokenizer(config, ds, lang):
 
 
 def get_ds(config):
-    # 数据集已用 rescue_cache.py 从本地缓存导出到 data/opus_books_en_it，直接离线加载
+    # 离线加载（与踩坑 §3 的离线化设计一致）：
+    #   英→意: data/opus_books_en_it（早已导出，开箱即用）
+    #   英→中: 先运行 export_dataset_en_zh.py 把 HF opus-100 en-zh 导出到 data/opus100_en_zh
     ds_raw = load_from_disk(Path(config['dataset_path']))
 
     # build tokenizers
