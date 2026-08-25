@@ -5,8 +5,8 @@ def get_config():
         "batch_size": 8,
         "num_epochs": 5,
         "lr": 10**-4,
-        # seq_len 下限 = 最长句 token 数 + 2。若训练报 'Sentence is too long'，
-        # 按 get_ds 打印的 max length 上调此值（中文经 BPE 后每字约 1~3 token）。
+        # seq_len=350：超过该长度的句对会在 get_ds 里自动过滤（标准 MT 预处理），无需手动调整；
+        # 若想保留更长的句子可上调此值（显存/耗时随之增加）。
         "seq_len": 350,
         "d_model": 512,
         "lang_src": "en",
