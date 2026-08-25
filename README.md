@@ -170,13 +170,11 @@ tensorboard --logdir runs  # 浏览器打开 http://localhost:6006 查看 train_
 # 英→意（与从前完全一致，数据/词表均已就位）
 python train.py
 
-# 英→中：首次先导出语料（联网一次，落盘后训练全程离线）
-#   国内无法直连 Hugging Face 时可先设镜像端点：set HF_ENDPOINT=https://hf-mirror.com
-python export_dataset_en_zh.py
+# 英→中：语料已离线导出至 data/opus100_en_zh，直接训练
 python train.py
 ```
 
-如需单卡快速迭代，先把 `config.py` 的 `"max_samples"` 设为整数（如 `100000`）再导出；改动后需删除 `data/` 重新导出。
+如需重建英→中语料（改 `max_samples`、换数据源或换机器）：一次性导出脚本已完成使命并从工作区移除，可用 `git checkout 8c998a4 -- export_dataset_en_zh.py` 从历史找回；联网下载时国内可先设镜像端点 `set HF_ENDPOINT=https://hf-mirror.com`。导出前删除旧 `data/opus100_en_zh/`（脚本检测到已存在会直接跳过）。
 
 ### 需要留意的配置参数
 
@@ -194,7 +192,6 @@ transformer-from-scratch/
 ├── dataset.py           # BillingualDataset：三路张量构造 + padding/causal 掩码；causal_mask()（语言无关）
 ├── model.py             # 手写 Transformer 全部组件 + bulid_transformer 工厂函数（词表维度动态传入）
 ├── train.py             # 训练循环、分词器构建（双语分支：WordLevel 原逻辑 / Byte-level BPE）、greedy_decode、checkpoint
-├── export_dataset_en_zh.py  # [新增] 一次性从 HF 导出英→中语料（save_to_disk，离线化，见踩坑 §3）
 ├── requirements.txt     # 锁版本依赖（含传递依赖，见踩坑 §2）
 ├── CODE_REVIEW.md       # 代码审查与排障全记录（bug 链 / 依赖 / 网络 / GPU）
 ├── README.md            # 本文档
