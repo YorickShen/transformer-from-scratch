@@ -3,7 +3,7 @@ from pathlib import Path
 def get_config():
     return{
         "batch_size": 8,
-        "num_epochs": 5,
+        "num_epochs": 15,
         "lr": 10**-4,
         # seq_len=350：超过该长度的句对会在 get_ds 里自动过滤（标准 MT 预处理），无需手动调整；
         # 若想保留更长的句子可上调此值（显存/耗时随之增加）。
@@ -40,7 +40,8 @@ def get_config():
         "max_samples": 30000,
 
         "model_folder":"weights",
-        "preload":None,
+        # 续训：从 weights/tmodel_zh_04.pt 继续（英→意方向请改回 None 或对应 epoch）
+        "preload":"04",
         # WordLevel 词表文件名（英→意原版）；BPE 语言会自动存为 {0}_bpe.json，互不覆盖
         "tokenizer_file":"tokenizer_{0}.json",
     }
